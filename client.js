@@ -147,6 +147,7 @@ window.__ModuleLoader__.load({
 .duc-item-version{color:var(--dsw-alias-label-secondary,GrayText);font-variant-numeric:tabular-nums}
 .duc-tag,.duc-status{flex:none;font-size:11px;line-height:16px;padding:0 6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.24));color:var(--dsw-alias-label-secondary,GrayText)}
 .duc-status[data-status="incompatible"]{color:var(--dsw-alias-state-warn-primary,currentColor);border-color:currentColor}
+.duc-status[data-status="disabled"]{color:var(--dsw-alias-brand-primary,currentColor);border-color:currentColor}
 .duc-status[data-status="compatible"]{color:var(--dsw-alias-state-success-primary,currentColor);border-color:currentColor}
 .duc-item-meta{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,GrayText);overflow-wrap:anywhere}
 .duc-toggle{align-self:flex-start;padding:0;border:none;background:none;color:var(--dsw-alias-brand-primary,currentColor);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
@@ -286,7 +287,7 @@ window.__ModuleLoader__.load({
           { className: 'duc-item-head' },
           h('span', { className: 'duc-item-name' }, entry.name),
           entry.version === undefined ? null : h('span', { className: 'duc-item-version' }, entry.version),
-          entry.enabled === false ? h('span', { className: 'duc-tag' }, t('disabled')) : null,
+          entry.enabled === false ? h('span', { className: 'duc-status', 'data-status': 'disabled' }, t('disabled')) : null,
           h('span', { className: 'duc-status', 'data-status': entry.status }, t(statusKey(entry))),
         ),
         meta === '' ? null : h('div', { className: 'duc-item-meta' }, meta),
