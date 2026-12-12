@@ -597,9 +597,12 @@ window.__ModuleLoader__.load({
 
         /**
          * Ask the Host for the compatibility report of one target release.
+         * A Host that is still starting can miss the first request, so one
+         * automatic retry keeps a transient gap from deciding the answer.
          * @param {string} version - release the update would install
+         * @param {number} [attempt] - 1 for the first request, 2 for its retry
          */
-        const check = (version) => {
+        const check = (version, attempt = 1) => {
           if (pending !== undefined) pending.abort()
           const controller = new AbortController()
           pending = controller
@@ -637,6 +640,14 @@ window.__ModuleLoader__.load({
                 : error !== null && typeof error === 'object' && typeof error.reason === 'string'
                   ? error.reason
                   : 'unreachable'
+              if (attempt === 1 && reason !== 'invalid') {
+                setTimeout(() => {
+                  const current = store.getSnapshot().request
+                  if (disposed || current === null || current.status !== 'loading' || current.version !== version) return
+                  check(version, 2)
+                }, 900)
+                return
+              }
               store.set({ request: { version, status: 'error', stage: 'check', reason } })
             })
             .finally(() => {

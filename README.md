@@ -44,7 +44,7 @@ Host 复刻了 DSH 自己加载插件时用的规则（`@deepseek-ai/dsh-app-boo
 
 ## 数据来源
 
-浏览器半只请求一个需要鉴权的路由 `GET /api/dsh-update-guard/report`，由 Host 半在组合包挂载期间注册。对请求里的目标版本，Host 读取 `pluginManager.listBundles()` 与 `listPlugins()`，再从 profile 里读取每个第三方包的 `package.json`。结果不缓存，不加载或激活任何插件，也不发起对外网络请求。若当前组合没有插件管理器，则改用 profile 的 `package.json` 里的组合包清单。
+浏览器半只请求一个需要鉴权的路由 `GET /api/dsh-update-guard/report`，由 Host 半在组合包挂载期间注册。对请求里的目标版本，Host 读取 `pluginManager.listBundles()` 与 `listPlugins()`，再从 profile 里读取每个第三方包的 `package.json`。结果不缓存，不加载或激活任何插件，也不发起对外网络请求。若第一次请求正好遇到宿主重启而失败，弹窗会自动重试一次，仍失败才提示「无法检查插件兼容性」。若当前组合没有插件管理器，则改用 profile 的 `package.json` 里的组合包清单。
 
 ## 使用
 
@@ -54,7 +54,7 @@ Host 复刻了 DSH 自己加载插件时用的规则（`@deepseek-ai/dsh-app-boo
 
 在 **Plugins → Add plugin** 里粘贴下面任意一种规格：
 
-- 发布到 npm 之后：`@palpitation6/dsh-update-guard@1.0.3`
+- 发布到 npm 之后：`@palpitation6/dsh-update-guard@1.0.4`
 - 固定到某个 commit 的这个仓库（之后还能沿同一规格更新）：
   `git+https://github.com/palpitation6/dsh-update-guard.git#<完整的 40 位 commit>`
 

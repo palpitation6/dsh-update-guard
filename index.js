@@ -5,6 +5,12 @@
  * page asks it which installed plugins declare support for the release the
  * Desktop shell is about to download; nothing is cached and no plugin is
  * activated or modified.
+ *
+ * The route is registered through `ctx.inject(['connection'], …)` rather than a
+ * one-shot `ctx.get('connection')`: reading the service in `apply` only sees it
+ * when the connection plugin happens to have started first, and a Host that
+ * composes this row earlier would otherwise stay active with no route, leaving
+ * every check reporting that the endpoint is unavailable.
  */
 
 import { REPORT_PATH, buildReport, readInventory } from './compat.js'
@@ -41,16 +47,19 @@ async function respond(ctx, request) {
 }
 
 /**
- * Register the report route for as long as this bundle is mounted.
+ * Register the report route for as long as this bundle is mounted, waiting for
+ * the connection service instead of assuming it is already mounted.
  * @param {import('@deepseek-ai/cordis').Context} ctx - owning Host context
  */
 export function apply(ctx) {
-  const connection = ctx.get('connection')
-  if (connection === undefined || connection.fetch === undefined) return
-  ctx.effect(() => connection.fetch.register({
-    path: REPORT_PATH,
-    methods: ['GET'],
-    requestBody: 'buffered',
-    fetch: (request) => respond(ctx, request),
-  }), 'update-guard: plugin compatibility route')
+  ctx.inject(['connection'], (connectionCtx) => {
+    const connection = connectionCtx.get('connection')
+    if (connection === undefined || connection.fetch === undefined) return
+    connectionCtx.effect(() => connection.fetch.register({
+      path: REPORT_PATH,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: (request) => respond(ctx, request),
+    }), 'update-guard: plugin compatibility route')
+  })
 }
