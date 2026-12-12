@@ -557,8 +557,12 @@ window.__ModuleLoader__.load({
         )
 
         const carrier = globalThis.dshDesktop
-        const bridge = carrier !== null && typeof carrier === 'object' && carrier.protocolVersion === 1
-          ? carrier.updates
+        const candidate = carrier !== null && typeof carrier === 'object' ? carrier.updates : undefined
+        // Detect the bridge by capability, not by the preload's protocol number:
+        // a newer shell that bumps the protocol but keeps `updates.open` must not
+        // silently turn this gate off.
+        const bridge = candidate !== null && typeof candidate === 'object' && typeof candidate.open === 'function'
+          ? candidate
           : undefined
         const store = createStore({ request: null })
         let presentation
