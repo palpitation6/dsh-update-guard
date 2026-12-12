@@ -69,6 +69,7 @@ window.__ModuleLoader__.load({
       requires: '要求 {range}，新版本不满足',
       more: '另有 {count} 项要求',
       disabled: '已停用',
+      openPlugin: '打开详情',
       showAll: '显示全部插件（{count}）',
       hideAll: '收起列表',
       confirm: '更新到 {version}',
@@ -114,6 +115,7 @@ window.__ModuleLoader__.load({
       requires: 'Needs {range}; this release does not satisfy it',
       more: 'and {count} more requirements',
       disabled: 'Disabled',
+      openPlugin: 'Open details',
       showAll: 'Show all plugins ({count})',
       hideAll: 'Collapse list',
       confirm: 'Update to {version}',
@@ -154,6 +156,9 @@ window.__ModuleLoader__.load({
 .duc-toggle:hover{text-decoration:underline}
 .duc-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:2px;border-radius:4px}
 .duc-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.duc-open{margin-left:auto;padding:0;border:none;background:none;color:var(--dsw-alias-brand-primary-new-colorprimary-new-color,#4176e6);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
+.duc-open:hover{text-decoration:underline}
+.duc-open:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:4px}
 .duc-button{height:32px;padding:0 14px;border-radius:var(--dsw-radius-md,8px);border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.4));background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
 .duc-button:hover:not([disabled]){background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.08))}
 .duc-button[data-variant="primary"]{border-color:transparent;background:var(--dsw-alias-brand-primary,#2563eb);color:#fff}
@@ -273,7 +278,7 @@ window.__ModuleLoader__.load({
      * @param {{ t: Function, entry: object, all: boolean }} props - translator, row, and detail level
      * @returns {object} the row element
      */
-    function Row({ t, entry, all }) {
+    function Row({ t, entry, all, openPlugin }) {
       const meta = entry.status === 'incompatible'
         ? unmetText(t, entry, all)
         : entry.status === 'unknown'
@@ -289,6 +294,13 @@ window.__ModuleLoader__.load({
           entry.version === undefined ? null : h('span', { className: 'duc-item-version' }, entry.version),
           entry.enabled === false ? h('span', { className: 'duc-status', 'data-status': 'disabled' }, t('disabled')) : null,
           h('span', { className: 'duc-status', 'data-status': entry.status }, t(statusKey(entry))),
+          entry.status === 'incompatible'
+            ? h(
+              'button',
+              { key: 'open', type: 'button', className: 'duc-open', onClick: () => openPlugin(entry.name) },
+              t('openPlugin'),
+            )
+            : null,
         ),
         meta === '' ? null : h('div', { className: 'duc-item-meta' }, meta),
       )
@@ -300,7 +312,7 @@ window.__ModuleLoader__.load({
      *   the injected face
      * @returns {object | null} the overlay, or null while closed
      */
-    function GuardDialog({ t, useGuard, confirm, cancel, retry }) {
+    function GuardDialog({ t, useGuard, confirm, cancel, retry, openPlugin }) {
       const useDialogState = typeof useGuard === 'function' ? useGuard : () => null
       const request = useDialogState((state) => (state === null || state === undefined ? null : state.request))
       const [expanded, setExpanded] = React.useState(false)
@@ -536,7 +548,7 @@ window.__ModuleLoader__.load({
               : h(
                 'ul',
                 { className: 'duc-list', id: listId },
-                visible.map((entry) => h(Row, { key: `${entry.name}`, t, entry, all: expanded })),
+                visible.map((entry) => h(Row, { key: `${entry.name}`, t, entry, all: expanded, openPlugin })),
               ),
           ),
           h('div', { className: 'duc-actions' }, actions),
@@ -575,6 +587,28 @@ window.__ModuleLoader__.load({
             pending = undefined
           }
           if (store.getSnapshot().request !== null) store.set({ request: null })
+        }
+
+        /**
+         * Jump to the native plugin detail page of one installed bundle.
+         * The shipped plugin manager provides `pluginNavigation`; profiles
+         * without it simply keep the dialog open.
+         * @param {string} name - bundle package name
+         */
+        const openPlugin = (name) => {
+          let navigation
+          try {
+            navigation = ctx.get('pluginNavigation')
+          } catch {
+            return
+          }
+          if (navigation === undefined || typeof navigation.openBundle !== 'function') return
+          close()
+          try {
+            navigation.openBundle(name)
+          } catch {
+            // A rejected view jump must not disturb the update flow.
+          }
         }
 
         /**
@@ -733,6 +767,7 @@ window.__ModuleLoader__.load({
             confirm,
             retry,
             cancel: close,
+            openPlugin,
           }),
         }, GuardDialog))
       },
