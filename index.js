@@ -47,8 +47,8 @@ async function respond(ctx, request) {
 }
 
 /**
- * Read the "installable once DSH is updated" hints the page asks for after the
- * compatibility report is already on screen. Registry answers are cached.
+ * Read the "installable once DSH is updated" hint for one plugin. The page asks
+ * per plugin, so one slow registry answer never holds the other rows back.
  * @param {import('@deepseek-ai/cordis').Context} ctx - owning Host context
  * @param {Request} request - incoming GET request
  * @returns {Promise<Response>} hints by package name, or why none were read
@@ -59,7 +59,10 @@ async function respondHints(ctx, request) {
   if (typeof target !== 'string' || target.trim() === '') {
     return json({ error: 'missing-version' }, 400)
   }
-  const names = (url.searchParams.get('names') ?? '').split(',').map((name) => name.trim()).filter((name) => name !== '')
+  const single = url.searchParams.get('name')
+  const names = typeof single === 'string' && single.trim() !== ''
+    ? [single.trim()]
+    : (url.searchParams.get('names') ?? '').split(',').map((name) => name.trim()).filter((name) => name !== '')
   try {
     const hints = await buildHints({ manager: ctx.get('pluginManager'), targetVersion: target.trim(), names })
     return json({ hints }, 200)
