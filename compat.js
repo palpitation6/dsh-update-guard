@@ -23,6 +23,9 @@ import { fileURLToPath } from 'node:url'
 /** Route the browser half asks for this report. */
 export const REPORT_PATH = '/api/dsh-update-guard/report'
 
+/** Authenticated route the page asks for the "installable after update" hints. */
+export const HINTS_PATH = '/api/dsh-update-guard/hints'
+
 /** This bundle's package name, used to locate its own profile. */
 export const SELF_PACKAGE = '@palpitation6/dsh-update-guard'
 
@@ -568,9 +571,6 @@ export async function buildReport(options) {
   for (const candidate of seen.values()) {
     plugins.push(await describeCandidate(candidate, targetVersion, anchors))
   }
-  if (options.manager !== undefined && typeof options.manager.listVersions === 'function') {
-    await attachAvailableAfterUpdate(options.manager, plugins, targetVersion)
-  }
   plugins.sort(compareEntries)
 
   const counts = { total: plugins.length, compatible: 0, incompatible: 0, unspecified: 0, unknown: 0 }
@@ -585,9 +585,20 @@ export async function buildReport(options) {
 }
 
 /**
- * One registry lookup waits at most this long; a slow registry only loses the hint.
+ * One registry lookup may run this long in the background; the dialog is already open.
  */
-const VERSION_LOOKUP_MS = 2500
+const HINT_LOOKUP_MS = 12000
+
+/**
+ * How long a settled hint answer is reused, so reopening the dialog is instant.
+ */
+const HINT_CACHE_MS = 10 * 60 * 1000
+
+/**
+ * Settled per-plugin answers, keyed by name, installed version, and target.
+ * @type {Map<string, { at: number, value: { version: string, requirements: Record<string, string> } | undefined }>}
+ */
+const hintCache = new Map()
 
 /**
  * Reject after a delay so one registry call cannot hold the whole report.
@@ -660,24 +671,49 @@ function pickAvailableAfterUpdate(list, installed, targetVersion) {
 }
 
 /**
- * Attach the "installable once DSH is updated" hint to incompatible rows.
- * @param {object} manager - the Host plugin manager
- * @param {object[]} plugins - report rows, mutated in place
- * @param {string} targetVersion - release the update would install
- * @returns {Promise<void>} resolves once every lookup settled
+ * Read the "installable once DSH is updated" hints for a few installed bundles.
+ * Runs after the compatibility report is already on screen; settled answers are
+ * cached so reopening the dialog costs no registry traffic.
+ * @param {{ manager: object | undefined, targetVersion: string, names: string[] }} options -
+ *   Host plugin manager, release the update would install, and the names to look up
+ * @returns {Promise<Record<string, { version: string, requirements: Record<string, string> }>>} hints by package name
  */
-async function attachAvailableAfterUpdate(manager, plugins, targetVersion) {
-  const candidates = plugins.filter((entry) => entry.status === 'incompatible' && typeof entry.version === 'string')
-  if (candidates.length === 0) return
-  await Promise.all(candidates.map(async (entry) => {
+export async function buildHints(options) {
+  const { manager, targetVersion } = options
+  const names = Array.isArray(options.names) ? options.names : []
+  const hints = {}
+  if (manager === undefined || typeof manager.listVersions !== 'function' || parseVersion(targetVersion) === undefined) {
+    return hints
+  }
+  const bundles = typeof manager.listBundles === 'function'
+    ? await manager.listBundles().catch(() => [])
+    : []
+  const installed = new Map()
+  for (const bundle of Array.isArray(bundles) ? bundles : []) {
+    if (!isRecord(bundle)) continue
+    if (typeof bundle.name !== 'string' || typeof bundle.version !== 'string') continue
+    installed.set(bundle.name, bundle.version)
+  }
+  const unique = [...new Set(names)].filter((name) => typeof name === 'string' && installed.has(name))
+  const now = Date.now()
+  await Promise.all(unique.map(async (name) => {
+    const version = installed.get(name)
+    const key = `${name}@${version}@${targetVersion}`
+    const cached = hintCache.get(key)
+    if (cached !== undefined && now - cached.at < HINT_CACHE_MS) {
+      if (cached.value !== undefined) hints[name] = cached.value
+      return
+    }
     try {
-      const list = await withTimeout(manager.listVersions(entry.name), VERSION_LOOKUP_MS)
-      const pick = pickAvailableAfterUpdate(list, entry.version, targetVersion)
-      if (pick !== undefined) entry.availableAfterUpdate = pick
+      const list = await withTimeout(manager.listVersions(name), HINT_LOOKUP_MS)
+      const value = pickAvailableAfterUpdate(list, version, targetVersion)
+      hintCache.set(key, { at: Date.now(), value })
+      if (value !== undefined) hints[name] = value
     } catch {
-      // No registry answer: the row simply carries no hint.
+      // A slow or unreachable registry only costs this hint.
     }
   }))
+  return hints
 }
 
 /**

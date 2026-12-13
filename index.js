@@ -13,7 +13,7 @@
  * every check reporting that the endpoint is unavailable.
  */
 
-import { REPORT_PATH, buildReport, readInventory } from './compat.js'
+import { HINTS_PATH, REPORT_PATH, buildHints, buildReport, readInventory } from './compat.js'
 
 /**
  * Answer with a body and no-store caching.
@@ -39,10 +39,32 @@ async function respond(ctx, request) {
   try {
     const manager = ctx.get('pluginManager')
     const inventory = manager === undefined ? undefined : await readInventory(manager)
-    const report = await buildReport({ targetVersion: target.trim(), inventory, manager })
+    const report = await buildReport({ targetVersion: target.trim(), inventory })
     return json(report, 200)
   } catch (error) {
     return json({ error: 'report-failed', message: error instanceof Error ? error.message : String(error) }, 500)
+  }
+}
+
+/**
+ * Read the "installable once DSH is updated" hints the page asks for after the
+ * compatibility report is already on screen. Registry answers are cached.
+ * @param {import('@deepseek-ai/cordis').Context} ctx - owning Host context
+ * @param {Request} request - incoming GET request
+ * @returns {Promise<Response>} hints by package name, or why none were read
+ */
+async function respondHints(ctx, request) {
+  const url = new URL(request.url)
+  const target = url.searchParams.get('version')
+  if (typeof target !== 'string' || target.trim() === '') {
+    return json({ error: 'missing-version' }, 400)
+  }
+  const names = (url.searchParams.get('names') ?? '').split(',').map((name) => name.trim()).filter((name) => name !== '')
+  try {
+    const hints = await buildHints({ manager: ctx.get('pluginManager'), targetVersion: target.trim(), names })
+    return json({ hints }, 200)
+  } catch (error) {
+    return json({ error: 'hints-failed', message: error instanceof Error ? error.message : String(error) }, 500)
   }
 }
 
@@ -61,5 +83,11 @@ export function apply(ctx) {
       requestBody: 'buffered',
       fetch: (request) => respond(ctx, request),
     }), 'update-guard: plugin compatibility route')
+    connectionCtx.effect(() => connection.fetch.register({
+      path: HINTS_PATH,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: (request) => respondHints(ctx, request),
+    }), 'update-guard: upgrade hints route')
   })
 }

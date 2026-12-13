@@ -20,7 +20,9 @@ window.__ModuleLoader__.load({
 
     const NS = 'update-guard'
     const REPORT_URL = '/api/dsh-update-guard/report'
+    const HINTS_URL = '/api/dsh-update-guard/hints'
     const FETCH_TIMEOUT_MS = 6000
+    const HINTS_TIMEOUT_MS = 14000
     const SELF_MARKER = 'data-dsh-update-guard'
 
     /**
@@ -72,6 +74,8 @@ window.__ModuleLoader__.load({
       openPlugin: '打开详情',
       upgradeAfter: '更新后可装 {version}',
       upgradeHint: '{version} 需要更新后的 DSH，当前版本装不上',
+      hintsLoading: '正在查询可更新的版本…',
+      hintsFailed: '没能查询可更新的版本，上面的兼容性结论不受影响',
       showAll: '显示全部插件（{count}）',
       hideAll: '收起列表',
       confirm: '更新到 {version}',
@@ -120,6 +124,8 @@ window.__ModuleLoader__.load({
       openPlugin: 'Open details',
       upgradeAfter: 'Installable after update: {version}',
       upgradeHint: '{version} needs the updated DSH and cannot be installed now',
+      hintsLoading: 'Checking which versions install after the update…',
+      hintsFailed: 'Could not check installable versions; the compatibility result above is unaffected',
       showAll: 'Show all plugins ({count})',
       hideAll: 'Collapse list',
       confirm: 'Update to {version}',
@@ -157,6 +163,7 @@ window.__ModuleLoader__.load({
 .duc-status[data-status="upgrade"]{color:var(--dsw-alias-state-success-primary,currentColor)}
 .duc-status[data-status="compatible"]{color:var(--dsw-alias-state-success-primary,currentColor)}
 .duc-item-meta{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,GrayText);overflow-wrap:anywhere}
+.duc-hint-note{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,GrayText)}
 .duc-toggle{align-self:flex-start;padding:0;border:none;background:none;color:var(--dsw-alias-brand-primary,currentColor);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
 .duc-toggle:hover{text-decoration:underline}
 .duc-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:2px;border-radius:4px}
@@ -283,12 +290,13 @@ window.__ModuleLoader__.load({
      * @param {{ t: Function, entry: object, all: boolean }} props - translator, row, and detail level
      * @returns {object} the row element
      */
-    function Row({ t, entry, all, openPlugin }) {
+    function Row({ t, entry, all, openPlugin, hint }) {
       const meta = entry.status === 'incompatible'
         ? unmetText(t, entry, all)
         : entry.status === 'unknown'
           ? t('noteManifestMissing')
           : ''
+      const upgradable = hint !== null && typeof hint === 'object' && typeof hint.version === 'string'
       return h(
         'li',
         { className: 'duc-item' },
@@ -299,19 +307,18 @@ window.__ModuleLoader__.load({
           entry.version === undefined ? null : h('span', { className: 'duc-item-version' }, entry.version),
           entry.enabled === false ? h('span', { className: 'duc-status', 'data-status': 'disabled' }, t('disabled')) : null,
           h('span', { className: 'duc-status', 'data-status': entry.status }, t(statusKey(entry))),
-          entry.availableAfterUpdate === undefined || entry.availableAfterUpdate === null
-            || typeof entry.availableAfterUpdate.version !== 'string'
-            ? null
-            : h(
+          upgradable
+            ? h(
               'span',
               {
                 key: 'upgrade',
                 className: 'duc-status',
                 'data-status': 'upgrade',
-                title: t('upgradeHint', { version: entry.availableAfterUpdate.version }),
+                title: t('upgradeHint', { version: hint.version }),
               },
-              t('upgradeAfter', { version: entry.availableAfterUpdate.version }),
-            ),
+              t('upgradeAfter', { version: hint.version }),
+            )
+            : null,
           entry.status === 'incompatible'
             ? h(
               'button',
@@ -386,6 +393,8 @@ window.__ModuleLoader__.load({
         ? report.plugins
         : []
       const plugins = rawPlugins.filter((entry) => entry !== null && typeof entry === 'object')
+      const hints = ready && request.hints !== null && typeof request.hints === 'object' ? request.hints : {}
+      const hintsState = ready && typeof request.hintsState === 'string' ? request.hintsState : 'done'
       const enabledPlugins = plugins.filter((entry) => entry.enabled !== false)
       const conflicts = plugins.filter((entry) => entry.status === 'incompatible')
       const activeConflicts = conflicts.filter((entry) => entry.enabled !== false)
@@ -566,8 +575,15 @@ window.__ModuleLoader__.load({
               : h(
                 'ul',
                 { className: 'duc-list', id: listId },
-                visible.map((entry) => h(Row, { key: `${entry.name}`, t, entry, all: expanded, openPlugin })),
+                visible.map((entry) => h(Row, { key: `${entry.name}`, t, entry, all: expanded, openPlugin, hint: hints[entry.name] })),
               ),
+            conflicts.length === 0
+              ? null
+              : hintsState === 'loading'
+                ? h('div', { className: 'duc-hint-note', role: 'status' }, t('hintsLoading'))
+                : hintsState === 'failed'
+                  ? h('div', { className: 'duc-hint-note' }, t('hintsFailed'))
+                  : null,
           ),
           h('div', { className: 'duc-actions' }, actions),
         ),
@@ -598,11 +614,16 @@ window.__ModuleLoader__.load({
         let presentation
         let disposed = false
         let pending
+        let hintPending
 
         const close = () => {
           if (pending !== undefined) {
             pending.abort()
             pending = undefined
+          }
+          if (hintPending !== undefined) {
+            hintPending.abort()
+            hintPending = undefined
           }
           if (store.getSnapshot().request !== null) store.set({ request: null })
         }
@@ -687,7 +708,14 @@ window.__ModuleLoader__.load({
             .then((report) => {
               if (disposed || pending !== controller) return
               pending = undefined
-              store.set({ request: { version, status: 'ready', report } })
+              const names = report.plugins
+                .filter((entry) => entry !== null && typeof entry === 'object'
+                  && entry.status === 'incompatible' && typeof entry.name === 'string')
+                .map((entry) => entry.name)
+              store.set({
+                request: { version, status: 'ready', report, hints: {}, hintsState: names.length === 0 ? 'done' : 'loading' },
+              })
+              if (names.length > 0) loadHints(version, names)
             })
             .catch((error) => {
               if (disposed || pending !== controller) return
@@ -706,6 +734,51 @@ window.__ModuleLoader__.load({
                 return
               }
               store.set({ request: { version, status: 'error', stage: 'check', reason } })
+            })
+            .finally(() => {
+              clearTimeout(timer)
+            })
+        }
+
+        /**
+         * Ask the Host for the "installable once DSH is updated" hints after the
+         * compatibility report is already on screen, so registry traffic never
+         * delays the dialog.
+         * @param {string} version - release the update would install
+         * @param {string[]} names - incompatible package names
+         */
+        const loadHints = (version, names) => {
+          if (hintPending !== undefined) hintPending.abort()
+          const controller = new AbortController()
+          hintPending = controller
+          const timer = setTimeout(() => controller.abort(), HINTS_TIMEOUT_MS)
+          const query = `version=${encodeURIComponent(version)}&names=${encodeURIComponent(names.join(','))}`
+          fetch(`${HINTS_URL}?${query}`, {
+            cache: 'no-store',
+            credentials: 'same-origin',
+            signal: controller.signal,
+          })
+            .then(async (response) => {
+              if (!response.ok) throw new Error(`HTTP ${response.status}`)
+              const body = await response.json()
+              if (body === null || typeof body !== 'object' || body.hints === null || typeof body.hints !== 'object') {
+                throw new Error('invalid hints')
+              }
+              return body.hints
+            })
+            .then((hints) => {
+              if (disposed || hintPending !== controller) return
+              hintPending = undefined
+              const current = store.getSnapshot().request
+              if (current === null || typeof current !== 'object' || current.version !== version || current.status !== 'ready') return
+              store.set({ request: { ...current, hints, hintsState: 'done' } })
+            })
+            .catch(() => {
+              if (disposed || hintPending !== controller) return
+              hintPending = undefined
+              const current = store.getSnapshot().request
+              if (current === null || typeof current !== 'object' || current.version !== version || current.status !== 'ready') return
+              store.set({ request: { ...current, hintsState: 'failed' } })
             })
             .finally(() => {
               clearTimeout(timer)
