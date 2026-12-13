@@ -568,6 +568,9 @@ export async function buildReport(options) {
   for (const candidate of seen.values()) {
     plugins.push(await describeCandidate(candidate, targetVersion, anchors))
   }
+  if (options.manager !== undefined && typeof options.manager.listVersions === 'function') {
+    await attachAvailableAfterUpdate(options.manager, plugins, targetVersion)
+  }
   plugins.sort(compareEntries)
 
   const counts = { total: plugins.length, compatible: 0, incompatible: 0, unspecified: 0, unknown: 0 }
@@ -579,6 +582,102 @@ export async function buildReport(options) {
     counts,
     allCompatible: counts.incompatible === 0,
   }
+}
+
+/**
+ * One registry lookup waits at most this long; a slow registry only loses the hint.
+ */
+const VERSION_LOOKUP_MS = 2500
+
+/**
+ * Reject after a delay so one registry call cannot hold the whole report.
+ * @template T
+ * @param {Promise<T>} promise - lookup to bound
+ * @param {number} ms - budget in milliseconds
+ * @returns {Promise<T>} the lookup result, or a timeout rejection
+ */
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
+/**
+ * Test the ranges a newer plugin version failed under the running runtime
+ * against the version the update would install.
+ * @param {Record<string, string>} requirements - unmet ranges from the version list
+ * @param {string} targetVersion - release the update would install
+ * @returns {boolean} whether the target release satisfies them
+ */
+function requirementsFit(requirements, targetVersion) {
+  const engines = requirements['engines.dsh']
+  if (typeof engines === 'string') return satisfies(targetVersion, engines)
+  let declared = false
+  for (const [name, range] of Object.entries(requirements)) {
+    if (name !== '@deepseek-ai/dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
+    declared = true
+    if (typeof range !== 'string' || !satisfies(targetVersion, range)) return false
+  }
+  return declared
+}
+
+/**
+ * Find the newest published version that the running runtime cannot install
+ * but the release the update installs would accept.
+ * @param {object} list - `pluginManager.listVersions()` result
+ * @param {string} installed - installed version
+ * @param {string} targetVersion - release the update would install
+ * @returns {{ version: string, requirements: Record<string, string> } | undefined} the hint
+ */
+function pickAvailableAfterUpdate(list, installed, targetVersion) {
+  if (!isRecord(list) || list.status !== 'listed' || !Array.isArray(list.versions)) return undefined
+  const base = parseVersion(installed)
+  if (base === undefined) return undefined
+  for (const item of list.versions) {
+    if (!isRecord(item) || typeof item.version !== 'string') continue
+    const candidate = parseVersion(item.version)
+    if (candidate === undefined) continue
+    if (compareVersions(candidate, base) <= 0) continue
+    const requirements = isRecord(item.incompatible) && isRecord(item.incompatible.requirements)
+      ? item.incompatible.requirements
+      : undefined
+    // The newest version already installs under the running runtime: that is an
+    // upgrade the user can do right now, not a reason to update DSH first.
+    if (requirements === undefined) return undefined
+    if (requirementsFit(requirements, targetVersion)) return { version: item.version, requirements }
+  }
+  return undefined
+}
+
+/**
+ * Attach the "installable once DSH is updated" hint to incompatible rows.
+ * @param {object} manager - the Host plugin manager
+ * @param {object[]} plugins - report rows, mutated in place
+ * @param {string} targetVersion - release the update would install
+ * @returns {Promise<void>} resolves once every lookup settled
+ */
+async function attachAvailableAfterUpdate(manager, plugins, targetVersion) {
+  const candidates = plugins.filter((entry) => entry.status === 'incompatible' && typeof entry.version === 'string')
+  if (candidates.length === 0) return
+  await Promise.all(candidates.map(async (entry) => {
+    try {
+      const list = await withTimeout(manager.listVersions(entry.name), VERSION_LOOKUP_MS)
+      const pick = pickAvailableAfterUpdate(list, entry.version, targetVersion)
+      if (pick !== undefined) entry.availableAfterUpdate = pick
+    } catch {
+      // No registry answer: the row simply carries no hint.
+    }
+  }))
 }
 
 /**

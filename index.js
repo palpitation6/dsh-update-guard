@@ -39,7 +39,7 @@ async function respond(ctx, request) {
   try {
     const manager = ctx.get('pluginManager')
     const inventory = manager === undefined ? undefined : await readInventory(manager)
-    const report = await buildReport({ targetVersion: target.trim(), inventory })
+    const report = await buildReport({ targetVersion: target.trim(), inventory, manager })
     return json(report, 200)
   } catch (error) {
     return json({ error: 'report-failed', message: error instanceof Error ? error.message : String(error) }, 500)

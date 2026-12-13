@@ -70,6 +70,8 @@ window.__ModuleLoader__.load({
       more: '另有 {count} 项要求',
       disabled: '已停用',
       openPlugin: '打开详情',
+      upgradeAfter: '更新后可装 {version}',
+      upgradeHint: '{version} 需要更新后的 DSH，当前版本装不上',
       showAll: '显示全部插件（{count}）',
       hideAll: '收起列表',
       confirm: '更新到 {version}',
@@ -116,6 +118,8 @@ window.__ModuleLoader__.load({
       more: 'and {count} more requirements',
       disabled: 'Disabled',
       openPlugin: 'Open details',
+      upgradeAfter: 'Installable after update: {version}',
+      upgradeHint: '{version} needs the updated DSH and cannot be installed now',
       showAll: 'Show all plugins ({count})',
       hideAll: 'Collapse list',
       confirm: 'Update to {version}',
@@ -150,6 +154,7 @@ window.__ModuleLoader__.load({
 .duc-tag,.duc-status{flex:none;font-size:11px;line-height:16px;padding:0 6px;border-radius:6px;border:1px solid transparent;background:color-mix(in srgb,currentColor 10%,transparent);color:var(--dsw-alias-label-secondary,GrayText)}
 .duc-status[data-status="incompatible"]{color:var(--dsw-alias-state-warn-primary,currentColor)}
 .duc-status[data-status="disabled"]{color:var(--dsw-alias-brand-primary-new-colorprimary-new-color,#4176e6)}
+.duc-status[data-status="upgrade"]{color:var(--dsw-alias-state-success-primary,currentColor)}
 .duc-status[data-status="compatible"]{color:var(--dsw-alias-state-success-primary,currentColor)}
 .duc-item-meta{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,GrayText);overflow-wrap:anywhere}
 .duc-toggle{align-self:flex-start;padding:0;border:none;background:none;color:var(--dsw-alias-brand-primary,currentColor);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
@@ -294,6 +299,19 @@ window.__ModuleLoader__.load({
           entry.version === undefined ? null : h('span', { className: 'duc-item-version' }, entry.version),
           entry.enabled === false ? h('span', { className: 'duc-status', 'data-status': 'disabled' }, t('disabled')) : null,
           h('span', { className: 'duc-status', 'data-status': entry.status }, t(statusKey(entry))),
+          entry.availableAfterUpdate === undefined || entry.availableAfterUpdate === null
+            || typeof entry.availableAfterUpdate.version !== 'string'
+            ? null
+            : h(
+              'span',
+              {
+                key: 'upgrade',
+                className: 'duc-status',
+                'data-status': 'upgrade',
+                title: t('upgradeHint', { version: entry.availableAfterUpdate.version }),
+              },
+              t('upgradeAfter', { version: entry.availableAfterUpdate.version }),
+            ),
           entry.status === 'incompatible'
             ? h(
               'button',
