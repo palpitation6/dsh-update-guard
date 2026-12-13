@@ -1,6 +1,6 @@
 {
   "name": "@palpitation6/dsh-update-guard",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "type": "module",
   "license": "MIT",
   "author": "palpitation6",
@@ -37,7 +37,8 @@
     "cordis.patch.yml",
     "README.md",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "docs"
   ],
   "dsh": {
     "bundle": {
